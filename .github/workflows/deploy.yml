@@ -4,30 +4,32 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: deploy-aliyun
+  cancel-in-progress: true
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Clean stale generated files
-        uses: appleboy/ssh-action@v1.2.0
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: root
-          key: ${{ secrets.SERVER_SSH_KEY }}
-          script: |
-            find /var/www/nilset/essays -type f -name "*.html" -delete
-            find /var/www/nilset/images -type f \( -name "*.html" -o -name "*.webp" \) -delete
-
-      - name: Deploy to server
-        uses: appleboy/scp-action@v0.1.7
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: root
-          key: ${{ secrets.SERVER_SSH_KEY }}
-          source: "css/*,js/*,fonts/*,images/*,images/**/*,essays/*.html,essays/**/*.html,index.html,essays.html,gallery.html,about.html,favicon.svg"
-          target: /var/www/nilset
-          strip_components: 0
-          overwrite: true
+      - name: Deploy with incremental rsync
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SERVER_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "$SERVER_HOST" >> ~/.ssh/known_hosts
+          TARGET="root@$SERVER_HOST:/var/www/nilset"
+          ssh root@"$SERVER_HOST" 'mkdir -p /var/www/nilset/{css,js,fonts,images,essays}'
+          rsync -ac --delete css/ "$TARGET/css/"
+          rsync -ac --delete js/ "$TARGET/js/"
+          rsync -ac --delete fonts/ "$TARGET/fonts/"
+          rsync -ac --delete images/ "$TARGET/images/"
+          rsync -ac --delete --include '*/' --include '*.html' --exclude '*' essays/ "$TARGET/essays/"
+          rsync -ac index.html essays.html gallery.html about.html favicon.svg "$TARGET/"
